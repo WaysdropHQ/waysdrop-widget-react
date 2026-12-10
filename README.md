@@ -39,6 +39,12 @@ React to payments:
 />
 ```
 
+Handle load failures (rejected key or origin) with `onError`:
+
+```tsx
+<WaysdropWidget publicKey="wsp_pub_live_..." onError={(message) => console.error(message)} />
+```
+
 Only **public** keys (`wsp_pub_...`) belong in the browser. Restrict the key to your
 site's origins in the Waysdrop dashboard.
 
