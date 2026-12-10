@@ -21,6 +21,8 @@ export interface WaysdropWidgetOptions {
     /** Called when a payment settles (or is still being confirmed). */
     onPayment?: (payment: WaysdropPayment) => void;
     onClose?: () => void;
+    /** Called when the widget fails to load (for example a rejected key or origin). */
+    onError?: (message: string) => void;
 }
 
 export interface WaysdropPayment {
@@ -31,13 +33,18 @@ export interface WaysdropPayment {
     trackingId: string | null;
     deliveryId: string | null;
     orderNumber: string | null;
+    /** The V2 checkout session a store order belongs to; null for courier requests. */
+    checkoutSessionId?: string | null;
+    /** Suggested delay before polling again, while `final` is false. */
+    pollAfterMs?: number;
 }
 
 interface WaysdropGlobal {
     open(): void;
     close(): void;
     destroy(): void;
-    on(event: "ready" | "close" | "error", fn: (payload?: unknown) => void): void;
+    on(event: "ready" | "close", fn: () => void): void;
+    on(event: "error", fn: (message: string) => void): void;
     on(event: "payment", fn: (payment: WaysdropPayment) => void): void;
 }
 
@@ -66,8 +73,16 @@ export function useWaysdrop(options: WaysdropWidgetOptions) {
     const { launcher = true, host = DEFAULT_HOST } = options;
     const scriptRef = useRef<HTMLScriptElement | null>(null);
     // Keep callbacks fresh without reloading the widget when they change.
-    const handlers = useRef({ onPayment: options.onPayment, onClose: options.onClose });
-    handlers.current = { onPayment: options.onPayment, onClose: options.onClose };
+    const handlers = useRef({
+        onPayment: options.onPayment,
+        onClose: options.onClose,
+        onError: options.onError,
+    });
+    handlers.current = {
+        onPayment: options.onPayment,
+        onClose: options.onClose,
+        onError: options.onError,
+    };
 
     useEffect(() => {
         if (typeof document === "undefined" || !publicKey) return;
@@ -83,17 +98,26 @@ export function useWaysdrop(options: WaysdropWidgetOptions) {
         if (position) script.dataset.position = position;
         if (!launcher) script.dataset.launcher = "false";
 
+        let disposed = false;
         script.onload = () => {
             const widget = window.Waysdrop;
+            // The effect was cleaned up while the script was still loading: the
+            // widget booted anyway, so tear it down instead of leaking it.
+            if (disposed) {
+                widget?.destroy();
+                return;
+            }
             widget?.on("ready", () => setReady(true));
             widget?.on("payment", (p) => handlers.current.onPayment?.(p));
             widget?.on("close", () => handlers.current.onClose?.());
+            widget?.on("error", (message) => handlers.current.onError?.(message));
         };
 
         document.body.appendChild(script);
         scriptRef.current = script;
 
         return () => {
+            disposed = true;
             setReady(false);
             window.Waysdrop?.destroy();
             script.remove();
